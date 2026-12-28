@@ -29,7 +29,7 @@ class Running:
         self.player = Player(load, vo="null", ao="null", force_window="no")
         self.said = []
         say = self.player._say
-        self.player._say = lambda text: (self.said.append(text), say(text))
+        self.player._say = lambda text, *more: (self.said.append(text), say(text, *more))
         self.thread = threading.Thread(target=self.player.run)
         self.thread.start()
 
@@ -124,7 +124,7 @@ def test_follows_language(start, media):
     p = start()
     p.play(media)
     p._mpv.set("aid", 2)
-    p.until(lambda: p.cleaned() and p._clean.stream == 2)
+    p.until(lambda: p.cleaned() and p._stream == 2)
     p.key("c")
     p.until(lambda: p.get("aid") == "2")
 
@@ -178,6 +178,19 @@ def test_youtube_refusing_everything_is_explained(start, monkeypatch, silent_vid
     p.open("https://youtu.be/x")
     p.until(lambda: "YouTube refused the sound. Paste the link again." in p.said)
     assert p.get("media-title") == "A title"
+
+
+def test_failed_youtube_original_can_be_tried_again(start, monkeypatch, media, silent_video):
+    monkeypatch.setattr("music_remover.app.find_youtube", lambda url: YouTube(
+        "A title", 5.0, str(silent_video), "agent", Source(str(media))))
+    p = start()
+    p.play("https://youtu.be/x")
+    p._send("failed", p._original.track.url)
+    p.until(lambda: p._original is None)
+    assert p.cleaned() and p.said == []  # nobody was listening to it
+    p.key("c")
+    p.until(lambda: p.title() == "Original")
+    p.keeps_moving(2)
 
 
 def test_unfindable_youtube_is_explained(start, monkeypatch):
@@ -244,6 +257,102 @@ def test_quit_leaves_nothing(start, media):
     assert not p.thread.is_alive()
     assert not port_open(url)
     assert ffmpeg.poll() is not None
+
+
+def slow_load():
+    time.sleep(2)
+    return QuietCleaner()
+
+
+def test_waits_for_loading_and_says_so(start, media):
+    p = start(slow_load)
+    p.play(media)
+    assert p.cleaned() and "Loading..." in p.said
+
+
+def test_opening_another_while_loading(start, media, tmp_path):
+    other = tmp_path / "other.mkv"
+    other.write_bytes(media.read_bytes())
+    p = start(slow_load)
+    p.open(str(media))
+    time.sleep(0.5)
+    p.open(str(other))
+    p.until(lambda: "other" in (p.get("path") or "") and float(p.get("time-pos") or 0) > 0.2)
+    assert p.cleaned()
+
+
+def test_closing_while_loading(start, media):
+    p = start(slow_load)
+    p.open(str(media))
+    time.sleep(0.5)
+    p.key("q")
+    p.thread.join(1)
+    assert not p.thread.is_alive()
+
+
+def test_closing_while_finding_a_video(start, monkeypatch):
+    monkeypatch.setattr("music_remover.app.find_youtube", lambda url: time.sleep(4))
+    p = start()
+    p.open("https://youtu.be/x")
+    time.sleep(0.5)
+    p.key("q")
+    p.thread.join(1)
+    assert not p.thread.is_alive()
+
+
+def test_late_failure_after_the_file_ended(start, media):
+    p = start()
+    p.play(media)
+    url = p._clean.track.url
+    p._mpv.command("stop")
+    p.until(lambda: p.get("idle-active") == "yes")
+    p._send("failed", url)
+    time.sleep(0.3)
+    assert p.thread.is_alive() and p.said == []
+    p.play(media)
+
+
+def test_lasting_failure_is_said_once(start, media):
+    class Dead:
+        def music(self, window):
+            raise CleanerError("card lost")
+
+    p = start(Dead)
+    p.open(str(media))
+    p.until(lambda: p.said and p.get("aid") == "1")
+    p.keeps_moving(2)
+    time.sleep(1.5)
+    assert p.said == ["Cleaning failed, playing original sound"]
+
+
+def test_refused_youtube_is_not_asked_again_and_again(start, monkeypatch, silent_video):
+    asked = []
+
+    def find(url):
+        asked.append(url)
+        return YouTube("A title", 5.0, str(silent_video), "agent", Source("missing.mkv"))
+
+    monkeypatch.setattr("music_remover.app.find_youtube", find)
+    p = start()
+    p.open("https://youtu.be/x")
+    p.until(lambda: any("refused" in s for s in p.said))
+    time.sleep(3)
+    assert len(asked) <= 3  # once to open, once more for each of the two tracks
+    assert p.said[-1] == "YouTube refused the sound. Paste the link again."
+
+
+def test_ordered_chapters_are_off(start):
+    p = start()
+    assert p.get("ordered-chapters") == "no"  # mpv and FFmpeg must agree on what is where
+
+
+def test_track_without_a_number_plays_original(start, media, monkeypatch):
+    p = start()
+    get = p.player._mpv.get
+    monkeypatch.setattr(p.player._mpv, "get", lambda name: None if name.endswith("ff-index") else get(name))
+    p.play(media)
+    assert p.get("aid") == "1"
+    assert "Can't clean this stream, playing original sound" in p.said
 
 
 @pytest.mark.gpu

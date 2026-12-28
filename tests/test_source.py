@@ -1,6 +1,7 @@
 import subprocess
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 import pytest
@@ -120,10 +121,68 @@ def test_unknown_video_is_an_error():
         find_youtube("https://www.youtube.com/watch?v=aaaaaaaaaaa")
 
 
-@pytest.mark.parametrize("name,codec", [("a.mp4", "aac"), ("a.mkv", "aac"), ("a.webm", "libopus"), ("a.mp3", "mp3")])
+@pytest.mark.parametrize("name,codec", [("a.mp4", "aac"), ("a.mkv", "aac"), ("a.webm", "libopus"), ("a.mp3", "mp3"), ("a.ts", "aac")])
 def test_stays_in_step_after_jumps(tmp_path, media, sweep, open_reader, name, codec):
     f = tmp_path / name
     subprocess.run(["ffmpeg", "-v", "error", "-i", media, "-map", "0:1", "-c:a", codec, "-b:a", "192k", f], check=True)
     r = open_reader(Source(str(f)), 20)
     late = [late_ms(sweep[k * PIECE : (k + 1) * PIECE], r.read(k)) for k in (0, 5, 1, 3, 2)]
-    assert np.abs(late).max() < 2, late
+    own = 1024 / RATE * 1000 if name == "a.ts" else 0  # AAC's start-up delay, which .ts files cannot mark
+    assert np.abs(np.subtract(late, own)).max() < 2, late
+
+
+def test_sound_that_starts_late_or_has_a_gap_stays_in_step(tmp_path, media, sweep, open_reader):
+    """Sound starts 1.5 s after the picture and is missing from 8 s to 8.7 s"""
+    f = tmp_path / "late.mkv"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", media, "-map", "0:0", "-map", "0:1", "-af",
+                    "aselect='gte(t,1.5)*not(between(t,8,8.7))'", "-c:v", "copy", "-c:a", "aac", f], check=True)
+    r = open_reader(Source(str(f)), 20)
+    late = [late_ms(sweep[k * PIECE : (k + 1) * PIECE], r.read(k)) for k in (0, 1, 2, 3, 4, 1, 4)]
+    assert np.abs(late).max() < 5, late
+
+
+@pytest.mark.parametrize("sent", [0, 100_000])  # quiet from the start, or in the middle of the file
+def test_stalled_connection_is_given_up(open_reader, monkeypatch, media, sent):
+    class Quiet(BaseHTTPRequestHandler):
+        def do_GET(self):
+            data = media.read_bytes()
+            if sent:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data[:sent])
+            done.wait(20)
+
+        def log_message(self, *args):
+            pass
+
+    done = threading.Event()
+    monkeypatch.setattr("music_remover.source.STALL_SECONDS", 1)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Quiet) as s:
+        s.daemon_threads, s.block_on_close = True, False
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        r = open_reader(Source(f"http://127.0.0.1:{s.server_port}/x"), 200)
+        started = time.time()
+        with pytest.raises(SourceError):
+            for k in range(6):
+                r.read(k)
+        assert time.time() - started < 12
+        done.set()
+        s.shutdown()
+
+
+def test_ffmpeg_missing_is_an_error(open_reader, monkeypatch, media):
+    def missing(*args, **kw):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr("music_remover.source.subprocess.Popen", missing)
+    with pytest.raises(SourceError):
+        open_reader(Source(str(media)), 20).read(0)
+
+
+@pytest.mark.network
+def test_list_of_videos_is_refused_quickly():
+    started = time.time()
+    with pytest.raises(SourceError, match="list of videos"):
+        find_youtube("https://www.youtube.com/@YouTube/videos")
+    assert time.time() - started < 15

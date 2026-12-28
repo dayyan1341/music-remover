@@ -181,3 +181,14 @@ def test_close_frees_everything(make):
     assert reader.closed
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", port), 1)
+
+
+def test_unexpected_error_is_reported(make):
+    class Odd(Reader):
+        def read(self, k):
+            raise FileNotFoundError("not a closed connection")
+
+    errors = []
+    with pytest.raises(http.client.IncompleteRead):
+        ask(make(Odd(), on_error=errors.append), 0).read()
+    assert len(errors) == 1

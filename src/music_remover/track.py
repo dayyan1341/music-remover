@@ -7,8 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 
-from .cleaner import PIECE, RATE, Cleaner, CleanerError
-from .source import PieceReader, SourceError
+from .cleaner import PIECE, RATE, Cleaner
+from .source import PieceReader
 
 _FRAME = 4  # bytes: two 16-bit channels
 _BYTES = PIECE * _FRAME
@@ -94,11 +94,14 @@ class Track:
                 k, skip = divmod(first, _BYTES)
                 data = self._piece(k, request)[skip : skip + last + 1 - first]
                 self._check(request)
-                write(data)
+                try:
+                    write(data)
+                except OSError:
+                    return  # the player closed the connection
                 first += len(data)
-        except (_Dropped, OSError):
+        except _Dropped:
             pass
-        except (SourceError, CleanerError) as e:
+        except Exception as e:  # whatever it is, silence without a word would be worse
             if not self._closed and request == self._request:
                 self._on_error(str(e))
         finally:

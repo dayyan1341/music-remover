@@ -13,6 +13,7 @@ from .cleaner import PIECE, RATE
 
 _BYTES = PIECE * 8  # two float32 channels
 _SECONDS = PIECE // RATE
+STALL_SECONDS = 25  # torrents can pause for a while without being dead
 
 
 class SourceError(Exception):
@@ -52,11 +53,16 @@ def find_youtube(url: str) -> YouTube:
         "format": "bv*[height<=1080]+ba/b",
         "js_runtimes": {"node": {}},
         "noplaylist": True,
+        # a channel or playlist must not be looked up video by video
+        "extract_flat": "in_playlist",
+        "playlist_items": "1",
         "logger": logging.getLogger("yt_dlp"),  # there is no console to print to
     }
     try:
         with yt_dlp.YoutubeDL(options) as y:
             info = y.extract_info(url, download=False)
+        if "entries" in info:
+            raise SourceError("this is a list of videos, open one of them")
         parts = info.get("requested_formats") or [info]
         video, sound = parts[0], parts[-1]
         headers = "".join(f"{k}: {v}\r\n" for k, v in sound["http_headers"].items())
@@ -130,15 +136,22 @@ class PieceReader:
         self._stop()
         # FFmpeg can lose part of the first block after a seek, so seek 1 s early and trim to the exact moment
         early, trim = (["-ss", str(k * _SECONDS - 1)], ["-ss", "1"]) if k else ([], [])
+        # without a limit FFmpeg waits for ever on a connection that went quiet
+        limit = ["-rw_timeout", str(STALL_SECONDS * 1_000_000)] if self._source.url.startswith("http") else []
         stream = f"0:{self._source.stream}" if self._source.stream >= 0 else "0:a:0"
         with self._lock:
             if self._closed or self._stops != stops:
                 raise SourceError("interrupted")
-            ffmpeg = self._ffmpeg = subprocess.Popen(
-                ["ffmpeg", "-v", "error", *self._source.ffmpeg_args, *early, "-i", self._source.url, *trim,
-                 "-map", stream, "-vn", "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                ffmpeg = self._ffmpeg = subprocess.Popen(
+                    ["ffmpeg", "-v", "error", *limit, *self._source.ffmpeg_args, *early, "-i", self._source.url, *trim,
+                     # silence where the track starts late or has a gap, so the rest keeps its place
+                     "-map", stream, "-vn", "-af", "aresample=async=1:first_pts=0",
+                     "-ac", "2", "-ar", str(RATE), "-f", "f32le", "-"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW)
+            except OSError as e:
+                raise SourceError(f"FFmpeg can't be started: {e}") from e
         self._next = k
         return ffmpeg
 

@@ -300,12 +300,13 @@ def test_closing_while_finding_a_video(start, monkeypatch):
     assert not p.thread.is_alive()
 
 
-def test_late_failure_after_the_file_ended(start, media):
+@pytest.mark.parametrize("closed", [False, True])  # while mpv is closing the file, and after
+def test_late_failure_after_the_file_ended(start, media, closed):
     p = start()
     p.play(media)
     url = p._clean.track.url
     p._mpv.command("stop")
-    p.until(lambda: p.get("idle-active") == "yes")
+    p.until(lambda: not closed or p._clean is None)
     p._send("failed", url)
     time.sleep(0.3)
     assert p.thread.is_alive() and p.said == []

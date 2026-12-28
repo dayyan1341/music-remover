@@ -225,6 +225,8 @@ class Player:
         self._mpv.set("aid", self._clean.id if self._want_clean else self._original_id)
 
     def _on_failed(self, url):
+        if self._mpv.get("playback-abort") == "yes":
+            return  # the file is closing, so nobody is listening
         if self._clean and self._clean.track.url == url:
             failed, self._clean = self._clean, None
             if self._want_clean:

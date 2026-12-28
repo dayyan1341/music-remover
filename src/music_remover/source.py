@@ -65,6 +65,8 @@ def find_youtube(url: str) -> YouTube:
             raise SourceError("this is a list of videos, open one of them")
         parts = info.get("requested_formats") or [info]
         video, sound = parts[0], parts[-1]
+        # YouTube refuses the addresses until this moment
+        time.sleep(max(0, max(p.get("available_at") or 0 for p in parts) - time.time()))
         headers = "".join(f"{k}: {v}\r\n" for k, v in sound["http_headers"].items())
         return YouTube(
             title=info["title"],

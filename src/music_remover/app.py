@@ -122,7 +122,7 @@ class Player:
             return
         self._mpv.set("stream-open-filename", v.video_url)
         for name, value in (("user-agent", v.user_agent), ("force-media-title", v.title),
-                            ("stream-lavf-o", "request_size=10485760")):
+                            ("curl-max-request-size", 10485760)):
             self._mpv.set("file-local-options/" + name, value)
 
     def _on_preloaded(self):

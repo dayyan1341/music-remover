@@ -178,6 +178,7 @@ def test_youtube_refusing_everything_is_explained(start, monkeypatch, silent_vid
     p.open("https://youtu.be/x")
     p.until(lambda: "YouTube refused the sound. Paste the link again." in p.said)
     assert p.get("media-title") == "A title"
+    assert p.get("curl-max-request-size") == "10485760"  # without it YouTube slows the picture to a crawl
 
 
 def test_failed_youtube_original_can_be_tried_again(start, monkeypatch, media, silent_video):

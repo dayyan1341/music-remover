@@ -18,7 +18,7 @@ Double-click `.venv\Scripts\music-remover.exe`, or run `uv run music-remover "fi
 | Ctrl+V | Open the copied link or file |
 | Space, arrows, F, Q | Pause, jump, full screen, quit (mpv's usual keys) |
 
-The first 10 seconds or so after starting are spent loading TIGER. Each video takes a few seconds to start, and long jumps take about 4 to 6 seconds.
+The first 10 seconds or so after starting are spent loading TIGER. Files start within a few seconds and YouTube within about 10; long jumps take about 4 to 6 seconds.
 
 ## Doesn't work
 

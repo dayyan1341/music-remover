@@ -186,3 +186,18 @@ def test_list_of_videos_is_refused_quickly():
     with pytest.raises(SourceError, match="list of videos"):
         find_youtube("https://www.youtube.com/@YouTube/videos")
     assert time.time() - started < 15
+
+
+def test_waits_until_youtube_allows_the_download(monkeypatch):
+    """YouTube refuses links for the first seconds after handing them out"""
+    ready = time.time() + 1.5
+
+    def part(url):
+        return {"url": url, "http_headers": {"User-Agent": "agent"}, "available_at": ready}
+
+    import yt_dlp
+
+    monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", lambda self, url, download: {
+        "title": "A title", "duration": 5, "requested_formats": [part("https://v"), part("https://a")]})
+    assert find_youtube("https://youtu.be/x").sound.url == "https://a"
+    assert time.time() >= ready

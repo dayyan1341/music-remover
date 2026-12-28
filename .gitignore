@@ -1,0 +1,6 @@
+.venv/
+vendor/
+tests/data/
+__pycache__/
+.pytest_cache/
+.superpowers/

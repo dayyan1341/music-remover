@@ -20,5 +20,6 @@ environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not gpu and not network'"
+# mpv's Lua raises handled exceptions inside itself; faulthandler reports them as crashes
+addopts = "-m 'not gpu and not network' -p no:faulthandler"
 markers = ["gpu: needs the graphics card", "network: needs the internet"]
